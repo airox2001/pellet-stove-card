@@ -1,0 +1,336 @@
+/* Pellet Stove Card \u2014 futuristic animated pellet stove card for Home Assistant.
+ * Reads the stove power from a smart plug and presses the stove's own button
+ * through a SwitchBot Bot (press mode), with a green/red dot that confirms the command.
+ */
+const PSC_VERSION = "1.0.0";
+
+const PSC_T = {
+  it: { off: "SPENTA", ign: "ACCENSIONE", run: "ACCESA", clean: "PULIZIA", unk: "NON DISPONIBILE",
+    pIgn: "Accens.", pRun: "A regime", pClean: "Pulizia", now: "adesso", power: "potenza stimata",
+    since: "accesa da", today: "oggi", week: "settimana", room: "interno", glow: "candeletta",
+    of: "di ~14 min", standby: "standby", cleaning: "fine pulizia", botOk: "SwitchBot ok",
+    botSent: "Comando arrivato", botKo: "SwitchBot non raggiungibile", botFail: "Comando non riuscito",
+    btnOn: "PREMI \u00b7 ACCENDI STUFA", btnOff: "PREMI \u00b7 SPEGNI STUFA", retry: "RIPROVA",
+    confirm: "Premo il tasto della stufa?", sure: "Tocca ancora per confermare", out: "Esterno",
+    last: "Ultimo comando", lastKo: "Ultimo comando non arrivato", room2: "Interno" },
+  en: { off: "OFF", ign: "IGNITION", run: "ON", clean: "CLEANING", unk: "UNAVAILABLE",
+    pIgn: "Ignition", pRun: "Running", pClean: "Cleaning", now: "now", power: "estimated power",
+    since: "on for", today: "today", week: "this week", room: "indoor", glow: "glow plug",
+    of: "of ~14 min", standby: "standby", cleaning: "final cleaning", botOk: "SwitchBot ok",
+    botSent: "Command received", botKo: "SwitchBot unreachable", botFail: "Command failed",
+    btnOn: "PRESS · TURN ON", btnOff: "PRESS · TURN OFF", retry: "RETRY",
+    confirm: "Press the stove button?", sure: "Tap again to confirm", out: "Outdoor",
+    last: "Last command", lastKo: "Last command not received", room2: "Indoor" },
+};
+
+class PelletStoveCard extends HTMLElement {
+  static getStubConfig() {
+    return { entity: "sensor.stufa_power", switchbot: "switch.bot_stufa" };
+  }
+  setConfig(c) {
+    if (!c.entity) throw new Error("entity (sensore di potenza della stufa) mancante");
+    if (!c.switchbot) throw new Error("switchbot (switch del SwitchBot) mancante");
+    this.c = Object.assign({ name: "Stufa a pellet", area: "", off_below: 10, ignition_above: 200,
+      cleaning_min: 35, cleaning_max: 54, cleaning_spread: 4, ignition_minutes: 14, levels: [55, 64, 73, 85, 99] }, c);
+    this.t = PSC_T[this.c.language] || PSC_T.en;
+    if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+    this._built = false;
+  }
+  getCardSize() { return 5; }
+  getGridOptions() { return { columns: 12, rows: "auto", min_columns: 6 }; }
+
+  set hass(h) {
+    this._h = h;
+    if (!this.c.language) {
+      const l = ((h.locale && h.locale.language) || h.language || "en").slice(0, 2);
+      this.t = PSC_T[l] || PSC_T.en; this._loc = l === "it" ? "it-IT" : undefined;
+    } else this._loc = this.c.language === "it" ? "it-IT" : undefined;
+    // memoria degli ultimi 3 minuti di watt, per media e riconoscimento della pulizia
+    const s = h.states[this.c.entity], v = s ? parseFloat(s.state) : NaN;
+    if (!isNaN(v)) {
+      const t = Date.parse(s.last_updated) || Date.now();
+      this._buf = (this._buf || []).filter(x => Date.now() - x.t < 180000);
+      if (!this._buf.length || this._buf[this._buf.length - 1].t !== t) this._buf.push({ t, v });
+    }
+    if (!this._built) this._build();
+    this._render();
+    const now = Date.now();
+    if (!this._lastFetch || now - this._lastFetch > 60000) { this._lastFetch = now; this._fetch(); }
+  }
+
+  _n(id) { const s = id && this._h.states[id]; const v = s ? parseFloat(s.state) : NaN; return isNaN(v) ? null : v; }
+  _fmt(v, d = 1) { return v == null ? "\u2014" : v.toLocaleString(this._loc, { minimumFractionDigits: d, maximumFractionDigits: d }); }
+
+  async _fetch() {
+    const h = this._h, c = this.c;
+    try {
+      const start = new Date(Date.now() - 12 * 3600e3).toISOString();
+      const r = await h.callWS({ type: "history/history_during_period", start_time: start, entity_ids: [c.entity], minimal_response: true, no_attributes: true, significant_changes_only: false });
+      const ts = x => typeof x.lu === "number" ? x.lu * 1000 : typeof x.lc === "number" ? x.lc * 1000 : Date.parse(x.last_updated || x.last_changed);
+      const rows = (r[c.entity] || []).map(x => ({ t: ts(x), v: parseFloat(x.s ?? x.state) })).filter(x => !isNaN(x.v) && !isNaN(x.t));
+      // inizio dell'ultima accensione: ultimo passaggio da sotto soglia a sopra soglia
+      let start0 = null;
+      for (let i = rows.length - 1; i > 0; i--) {
+        if (rows[i].v >= c.off_below && rows[i - 1].v < c.off_below) { start0 = rows[i].t; break; }
+      }
+      if (start0 == null && rows.length && rows[0].v >= c.off_below) start0 = rows[0].t;
+      this._session = start0;
+      const recent = rows.filter(x => Date.now() - x.t < 180000);
+      const seen = new Set((this._buf || []).map(x => x.t));
+      this._buf = [...recent.filter(x => !seen.has(x.t)), ...(this._buf || [])].sort((a, b) => a.t - b.t);
+      this._peak = rows.filter(x => start0 && x.t >= start0).reduce((m, x) => Math.max(m, x.v), 0);
+    } catch (e) { /* storico non disponibile: si usa solo lo stato attuale */ }
+    if (c.energy) {
+      for (const [key, period] of [["_today", "day"], ["_week", "week"]]) {
+        try {
+          const s = await h.callWS({ type: "recorder/statistic_during_period", statistic_id: c.energy, calendar: { period }, types: ["change"] });
+          this[key] = s && s.change != null ? s.change : null;
+        } catch (e) { this[key] = null; }
+      }
+    }
+    this._render();
+  }
+
+  _phase(w) {
+    const c = this.c, bot = this._h.states[c.switchbot];
+    if (w == null) return "unk";
+    if (w < c.off_below) return "off";
+    if (w >= c.ignition_above) return "ign";
+    // pulizia finale: watt piatti (coclea ferma), senza i picchi ciclici del funzionamento
+    const win = (this._buf || []).filter(x => Date.now() - x.t < 70000);
+    const span = win.length ? Date.now() - win[0].t : 0;
+    // piatto = tutti i valori degli ultimi ~70 s entro pochi watt tra loro (in funzione la coclea fa picchi di 13-18 W)
+    const lastSample = (this._buf || []).filter(x => x.t <= Date.now() - 45000).pop();
+    const vals = [...win, ...(lastSample ? [lastSample] : [])].map(x => x.v);
+    const flat = vals.length >= 2 && (span > 45000 || lastSample) && Math.max(...vals) - Math.min(...vals) <= c.cleaning_spread
+      && vals.every(x => x >= c.cleaning_min && x <= c.cleaning_max);
+    // una volta riconosciuta, la pulizia resta fino a quando la stufa si spegne o riparte con i picchi
+    if (this._cleanSince && (w > c.cleaning_max + 4 || w < c.off_below)) this._cleanSince = null;
+    if (!this._cleanSince && flat && this._session && Date.now() - this._session > c.ignition_minutes * 60000) this._cleanSince = Date.now();
+    if (this._cleanSince && w >= c.cleaning_min && w <= c.cleaning_max + 4) return "clean";
+    if (this._session && Date.now() - this._session < c.ignition_minutes * 60000 && this._peak >= c.ignition_above && w < 45) return "ign";
+    return "run";
+  }
+
+  _build() {
+    this.shadowRoot.innerHTML = `<style>
+:host{display:block}
+ha-card{border-radius:26px;position:relative;overflow:hidden;padding:4px;background:transparent;border:none;box-shadow:var(--psc-shadow)}
+.ring{position:absolute;top:50%;left:50%;width:300%;aspect-ratio:1;transform:translate(-50%,-50%);background:conic-gradient(from 0deg,transparent 0deg,var(--c1) 30deg,#fff 50deg,var(--c1) 70deg,transparent 120deg,transparent 360deg);filter:blur(2px);animation:psc-rot 5s linear infinite}
+@keyframes psc-rot{to{transform:translate(-50%,-50%) rotate(360deg)}}
+.in{position:relative;border-radius:22px;background:radial-gradient(120% 90% at 20% 100%,var(--glow) 0%,transparent 55%),linear-gradient(160deg,#121634,#0a0c1f 70%);padding:16px 18px;color:#fff;font-family:var(--paper-font-body1_-_font-family,system-ui)}
+.top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.sub{font-size:11px;color:#9aa0c8;letter-spacing:.14em;text-transform:uppercase;min-height:13px}
+.title{font-size:19px;font-weight:700}
+.bt{display:flex;align-items:center;gap:7px;font-size:12px;color:#b9bde0;text-align:right}
+.dot{flex:none;width:12px;height:12px;border-radius:50%;background:var(--dot);box-shadow:0 0 10px var(--dot)}
+.blink{animation:psc-blink .8s ease-in-out infinite}
+@keyframes psc-blink{50%{opacity:.3;transform:scale(1.35)}}
+.mid{display:grid;grid-template-columns:136px minmax(0,1fr);gap:14px;margin-top:10px;align-items:center}
+.stove{position:relative;width:136px;height:160px}
+.body{position:absolute;inset:0 8px;border-radius:16px 16px 8px 8px;background:linear-gradient(180deg,#2a2f55,#161a36);border:1px solid #3a4080;box-shadow:inset 0 0 18px rgba(0,0,0,.6)}
+.lid{position:absolute;left:20px;right:20px;top:11px;height:7px;border-radius:4px;background:#3a4080}
+.win{position:absolute;left:25px;right:25px;top:29px;height:84px;border-radius:12px;background:#07081a;border:2px solid #4b52a0;overflow:hidden;box-shadow:inset 0 0 25px var(--glow2)}
+.fl{position:absolute;bottom:-6px;border-radius:50% 50% 45% 45%/60% 60% 40% 40%;filter:blur(1px);transform-origin:50% 100%;animation:psc-fl 1.1s ease-in-out infinite alternate}
+@keyframes psc-fl{0%{transform:scaleY(.85) skewX(-4deg)}100%{transform:scaleY(1.12) skewX(5deg)}}
+.ember{position:absolute;left:50%;bottom:8px;width:10px;height:10px;margin-left:-5px;border-radius:50%;background:#ff3d00;box-shadow:0 0 14px #ff6a00,0 0 30px #ff3d00;animation:psc-blink 1.4s ease-in-out infinite}
+.smoke{position:absolute;bottom:0;width:16px;height:16px;border-radius:50%;background:rgba(170,180,220,.25);filter:blur(3px);animation:psc-smoke 2.6s linear infinite}
+@keyframes psc-smoke{from{transform:translateY(0) scale(.6);opacity:.8}to{transform:translateY(-80px) scale(1.8);opacity:0}}
+.led{position:absolute;left:50%;transform:translateX(-50%);top:128px;display:flex;gap:5px}
+.led i{width:19px;height:5px;border-radius:3px;background:#2b3060}
+.led i.on{background:var(--c1);box-shadow:0 0 8px var(--c1)}
+.state{font-size:clamp(20px,5vw,28px);font-weight:800;color:var(--c1);text-shadow:0 0 18px var(--c1);line-height:1.1}
+.phase{display:flex;gap:5px;margin:9px 0 10px}
+.phase span{flex:1;min-width:0;font-size:10px;text-align:center;padding:5px 0;border-radius:8px;background:#1a1e40;color:#7d83b3;letter-spacing:.05em;text-transform:uppercase;white-space:nowrap;overflow:hidden}
+.phase span.on{background:var(--c1);color:#14102a;font-weight:800;box-shadow:0 0 12px var(--c1)}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+.stat{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:7px 9px;min-width:0}
+.stat b{display:block;font-size:18px;white-space:nowrap}
+.stat small{font-size:11px;color:#9aa0c8;white-space:nowrap}
+.gauge{height:8px;border-radius:5px;background:#1a1e40;margin-top:12px;overflow:hidden}
+.gauge i{display:block;height:100%;border-radius:5px;background:linear-gradient(90deg,#ff7a18,var(--c1));transition:width .8s}
+button.btn{all:unset;box-sizing:border-box;width:100%;margin-top:12px;display:flex;align-items:center;justify-content:center;gap:10px;border-radius:14px;padding:12px;font-weight:800;letter-spacing:.08em;font-size:14px;border:1px solid var(--bc);color:var(--bc);background:rgba(255,255,255,.03);box-shadow:0 0 14px var(--glow2) inset;cursor:pointer;text-align:center}
+button.btn:hover{background:rgba(255,255,255,.07)}
+button.btn:active{transform:scale(.98)}
+button.btn .dot{width:10px;height:10px}
+.foot{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;font-size:11px;color:#8c92c0;margin-top:9px}
+@media (prefers-reduced-motion: reduce){.ring,.fl,.smoke,.blink,.ember{animation:none}}
+</style>
+<ha-card><div class="ring"></div><div class="in">
+ <div class="top"><div><div class="sub" id="area"></div><div class="title" id="name"></div></div><div class="bt"><span class="dot" id="botdot"></span><span id="bottxt"></span></div></div>
+ <div class="mid"><div class="stove" id="stove"><div class="body"></div><div class="lid"></div><div class="win" id="win"><canvas id="fire" style="position:absolute;inset:0;width:100%;height:100%"></canvas></div><div class="led" id="led"></div></div>
+  <div><div class="state" id="state"></div><div class="phase" id="phase"></div><div class="stats" id="stats"></div></div></div>
+ <div class="gauge"><i id="gauge"></i></div>
+ <button class="btn" id="btn"><span class="dot" id="btndot"></span><span id="btntxt"></span></button>
+ <div class="foot" id="foot"></div>
+</div></ha-card>`;
+    const $ = id => this.shadowRoot.getElementById(id);
+    this.$ = $;
+    $("btn").addEventListener("click", () => this._press());
+    $("stove").addEventListener("click", () => this._moreInfo(this.c.entity));
+    this._built = true;
+    this._winKey = null;
+  }
+
+  // Potenza 1-5 dai watt: usa le soglie tarate (levels: [w1, w2, w3, w4, w5]) se ci sono.
+  _level(w) {
+    const L = this.c.levels;
+    if (Array.isArray(L) && L.length === 5) {
+      let best = 1, d = Infinity;
+      L.forEach((v, i) => { const x = Math.abs(w - v); if (x < d) { d = x; best = i + 1; } });
+      return best;
+    }
+    return Math.max(1, Math.min(5, Math.round((w - 50) / 11) + 1));
+  }
+
+  connectedCallback() { if (this._built) this._startFire(); }
+  disconnectedCallback() { cancelAnimationFrame(this._raf); this._raf = null; }
+
+  _startFire() {
+    if (this._raf || !this.isConnected) return;
+    const cv = this.$ && this.$("fire"); if (!cv) return;
+    const ctx = cv.getContext("2d"), dpr = Math.min(2, window.devicePixelRatio || 1);
+    const Wd = 82, Hd = 80; cv.width = Wd * dpr; cv.height = Hd * dpr; ctx.scale(dpr, dpr);
+    const P = []; let last = performance.now();
+    const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const tick = now => {
+      this._raf = requestAnimationFrame(tick);
+      const dt = Math.min(0.05, (now - last) / 1000); last = now;
+      const f = this._fire || { ph: "off", level: 0 };
+      ctx.globalCompositeOperation = "source-over";
+      ctx.clearRect(0, 0, Wd, Hd);
+      // braciere di pellet sul fondo
+      if (f.ph !== "off" && f.ph !== "unk") {
+        const g = ctx.createRadialGradient(Wd / 2, Hd + 4, 2, Wd / 2, Hd + 4, f.ph === "run" ? 34 : 18);
+        g.addColorStop(0, f.ph === "clean" ? "rgba(255,90,20,.35)" : "rgba(255,150,40,.95)"); g.addColorStop(1, "rgba(255,60,0,0)");
+        ctx.fillStyle = g; ctx.fillRect(0, 0, Wd, Hd);
+      }
+      // nuove particelle
+      const rate = f.ph === "run" ? 45 + f.level * 22 : f.ph === "ign" ? 14 : f.ph === "clean" ? 10 : 0;
+      const n = reduce ? 0 : rate * dt + (Math.random() < (rate * dt) % 1 ? 1 : 0);
+      for (let i = 0; i < Math.floor(n); i++) {
+        const smoke = f.ph === "clean";
+        const spread = f.ph === "run" ? 12 + f.level * 3 : 7;
+        P.push({ x: Wd / 2 + (Math.random() + Math.random() - 1) * spread, y: Hd + 2, vx: (Math.random() - .5) * 8,
+          vy: -(smoke ? 14 + Math.random() * 10 : (f.ph === "run" ? 34 + f.level * 7 : 18) + Math.random() * 22),
+          life: 0, max: smoke ? 2.4 : .55 + Math.random() * (f.ph === "run" ? .35 + f.level * .05 : .3),
+          r: smoke ? 5 + Math.random() * 4 : (f.ph === "run" ? 6 + f.level * .9 : 4) + Math.random() * 4, smoke, seed: Math.random() * 6 });
+      }
+      ctx.globalCompositeOperation = "lighter";
+      for (let i = P.length - 1; i >= 0; i--) {
+        const p = P[i]; p.life += dt;
+        if (p.life >= p.max) { P.splice(i, 1); continue; }
+        const k = p.life / p.max;
+        p.x += (p.vx + Math.sin(now / 160 + p.seed) * 9 * k) * dt; p.y += p.vy * dt;
+        p.vx += (Wd / 2 - p.x) * dt * 1.8; // le fiamme convergono verso l'alto
+        const r = p.smoke ? p.r * (1 + k * 1.6) : p.r * (1 - k * .75);
+        const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
+        if (p.smoke) {
+          ctx.globalCompositeOperation = "source-over";
+          g.addColorStop(0, `rgba(175,185,215,${.22 * (1 - k)})`); g.addColorStop(1, "rgba(175,185,215,0)");
+        } else {
+          // dal bianco-giallo alla base al rosso scuro in cima
+          const a = (1 - k) * .55;
+          const col = k < .25 ? [255, 245, 200] : k < .5 ? [255, 190, 60] : k < .75 ? [255, 110, 20] : [200, 40, 10];
+          g.addColorStop(0, `rgba(${col[0]},${col[1]},${col[2]},${a})`); g.addColorStop(.5, `rgba(${col[0]},${Math.max(0, col[1] - 60)},0,${a * .45})`); g.addColorStop(1, "rgba(120,20,0,0)");
+        }
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill();
+        if (p.smoke) ctx.globalCompositeOperation = "lighter";
+      }
+      // scintille ogni tanto
+      if (f.ph === "run" && !reduce && Math.random() < .04 * f.level) P.push({ x: Wd / 2 + (Math.random() - .5) * 20, y: Hd - 10, vx: (Math.random() - .5) * 30, vy: -60 - Math.random() * 40, life: 0, max: .5, r: 1.6, smoke: false, seed: 0 });
+      if (f.ph === "off" || f.ph === "unk") { if (!P.length) { cancelAnimationFrame(this._raf); this._raf = null; ctx.clearRect(0, 0, Wd, Hd); } }
+    };
+    this._raf = requestAnimationFrame(tick);
+  }
+
+  _moreInfo(entityId) {
+    this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId }, bubbles: true, composed: true }));
+  }
+
+  async _press() {
+    const b = this.$("btn");
+    if (!this._armed) {
+      this._armed = true; this.$("btntxt").textContent = this.t.sure;
+      clearTimeout(this._armT); this._armT = setTimeout(() => { this._armed = false; this._render(); }, 4000);
+      return;
+    }
+    this._armed = false; clearTimeout(this._armT);
+    this._sentAt = Date.now(); this._sendErr = false;
+    try { await this._h.callService("switch", "turn_on", { entity_id: this.c.switchbot }); }
+    catch (e) { this._sendErr = true; }
+    this._render();
+    clearTimeout(this._blinkT); this._blinkT = setTimeout(() => this._render(), 31000);
+    setTimeout(() => this._fetch(), 20000);
+  }
+
+  _render() {
+    if (!this._h || !this._built) return;
+    const c = this.c, t = this.t, $ = this.$;
+    const w = this._n(c.entity);
+    const ph = this._phase(w);
+    const colors = { run: ["#FFD700", "#ff7a1855", "#ff7a1888"], ign: ["#FF8A1E", "#ff3b0033", "#ff6a0066"], clean: ["#7FD4FF", "#4aa8ff22", "#4aa8ff55"], off: ["#FF3B3B", "#ff3b3b22", "#ff3b3b44"], unk: ["#8c92c0", "#ffffff11", "#ffffff22"] }[ph];
+    const card = this.shadowRoot.querySelector("ha-card");
+    card.style.setProperty("--c1", colors[0]); card.style.setProperty("--glow", colors[1]); card.style.setProperty("--glow2", colors[2]);
+    card.style.setProperty("--psc-shadow", `0 0 18px ${colors[0]}55`);
+
+    // SwitchBot: verde se raggiungibile e ultimo comando riuscito, rosso altrimenti
+    const bot = this._h.states[c.switchbot];
+    const reachable = bot && !["unavailable", "unknown"].includes(bot.state);
+    const ok = reachable && bot.attributes.last_run_success !== false && !this._sendErr;
+    const recent = this._sentAt && Date.now() - this._sentAt < 30000;
+    const dot = ok ? "#2BE36B" : "#FF2E2E";
+    for (const id of ["botdot", "btndot"]) {
+      const d = $(id); d.style.setProperty("--dot", dot); d.classList.toggle("blink", recent || !ok);
+    }
+    $("bottxt").textContent = !reachable ? t.botKo : !ok ? t.botFail : recent ? t.botSent : t.botOk;
+
+    $("area").textContent = c.area || "";
+    $("name").textContent = c.name;
+    $("state").textContent = t[ph];
+    $("phase").innerHTML = [["ign", t.pIgn], ["run", t.pRun], ["clean", t.pClean]].map(([k, l]) => `<span class="${ph === k ? "on" : ""}">${l}</span>`).join("");
+
+    // finestrella: fuoco a particelle su canvas (fiamme, brace, fumo di pulizia o buio)
+    $("stove").style.opacity = ph === "off" || ph === "unk" ? ".75" : "1";
+    const lastMin = (this._buf || []).filter(x => Date.now() - x.t < 60000);
+    const avgW = lastMin.length >= 3 ? lastMin.reduce((a, x) => a + x.v, 0) / lastMin.length : w;
+    const level = ph === "run" && w != null ? this._level(avgW) : ph === "ign" ? 2 : 0;
+    this._fire = { ph, level };
+    this._startFire();
+    $("led").innerHTML = [1, 2, 3, 4, 5].map(i => `<i class="${i <= level ? "on" : ""}"></i>`).join("");
+
+    const room = this._n(c.room_temperature), out = this._n(c.outdoor_temperature);
+    const price = this._n(c.price);
+    const euro = kwh => kwh != null && price != null ? ` \u00b7 ${this._fmt(kwh * price, 2)} \u20ac` : "";
+    const mins = this._session ? Math.max(0, Math.round((Date.now() - this._session) / 60000)) : null;
+    const dur = mins == null ? "\u2014" : mins >= 60 ? `${Math.floor(mins / 60)} h ${String(mins % 60).padStart(2, "0")}'` : `${mins}'`;
+    const S = (b, s) => `<div class="stat"><b>${b}</b><small>${s}</small></div>`;
+    const W = w == null ? "\u2014" : `${Math.round(w)} W`;
+    let stats;
+    if (ph === "run") stats = S(W, t.now) + S(level === 5 ? "Max" : `${level} / 5`, t.power) + S(dur, t.since) + S(`${this._fmt(this._today, 1)} kWh`, t.today + euro(this._today));
+    else if (ph === "ign") stats = S(W, w >= c.ignition_above ? t.glow : t.now) + S(mins == null ? "\u2014" : `${mins}'`, t.of) + S(room == null ? "\u2014" : `${this._fmt(room)}\u00b0`, t.room) + S(`${this._fmt(this._today, 1)} kWh`, t.today + euro(this._today));
+    else if (ph === "clean") stats = S(W, t.cleaning) + S(dur, t.since) + S(room == null ? "\u2014" : `${this._fmt(room)}\u00b0`, t.room) + S(`${this._fmt(this._today, 1)} kWh`, t.today + euro(this._today));
+    else stats = S(W, t.standby) + S(`${this._fmt(this._week, 1)} kWh`, t.week) + S(room == null ? "\u2014" : `${this._fmt(room)}\u00b0`, t.room) + S(price != null && this._week != null ? `${this._fmt(this._week * price, 2)} \u20ac` : "\u2014", t.week);
+    $("stats").innerHTML = stats;
+
+    const pct = ph === "run" ? 20 + level * 16 : ph === "ign" ? Math.min(95, ((mins || 0) / c.ignition_minutes) * 100) : ph === "clean" ? 30 : 2;
+    $("gauge").style.width = `${pct}%`;
+
+    const off = ph === "off" || ph === "unk";
+    $("btn").style.setProperty("--bc", ok ? colors[0] : "#FF2E2E");
+    const label = off ? t.btnOn : t.btnOff;
+    if (!this._armed) $("btntxt").textContent = ok ? label : `${t.retry} \u00b7 ${label.split(" \u00b7 ")[1]}`;
+
+    const lastT = bot ? new Date(bot.last_changed) : null;
+    const hm = lastT ? lastT.toLocaleTimeString(this._loc, { hour: "2-digit", minute: "2-digit" }) : "";
+    $("foot").innerHTML = [room != null ? `\u{1f321} ${t.room2} ${this._fmt(room)}\u00b0` : "", out != null ? `${t.out} ${this._fmt(out)}\u00b0` : "", ok ? (hm ? `${t.last} ${hm} \u2713` : "") : `${t.lastKo} \u2715`]
+      .filter(Boolean).map(x => `<span>${x}</span>`).join("");
+  }
+}
+
+if (!customElements.get("pellet-stove-card")) customElements.define("pellet-stove-card", PelletStoveCard);
+window.customCards = window.customCards || [];
+if (!window.customCards.find(x => x.type === "pellet-stove-card")) {
+  window.customCards.push({ type: "pellet-stove-card", name: "Pellet Stove Card", description: "Scheda animata per stufa a pellet con presa smart e SwitchBot", preview: false });
+}
+console.info(`%c PELLET-STOVE-CARD %c ${PSC_VERSION} `, "background:#FF8A1E;color:#14102a;font-weight:700", "background:#14102a;color:#FFD700");
