@@ -1,8 +1,8 @@
-/* Pellet Stove Card \u2014 futuristic animated pellet stove card for Home Assistant.
+/* Pellet Stove Card — futuristic animated pellet stove card for Home Assistant.
  * Reads the stove power from a smart plug and presses the stove's own button
  * through a SwitchBot Bot (press mode), with a green/red dot that confirms the command.
  */
-const PSC_VERSION = "1.0.0";
+const PSC_VERSION = "1.1.0";
 
 const PSC_T = {
   it: { off: "SPENTA", ign: "ACCENSIONE", run: "ACCESA", clean: "PULIZIA", unk: "NON DISPONIBILE",
@@ -10,7 +10,7 @@ const PSC_T = {
     since: "accesa da", today: "oggi", week: "settimana", room: "interno", glow: "candeletta",
     of: "di ~14 min", standby: "standby", cleaning: "fine pulizia", botOk: "SwitchBot ok",
     botSent: "Comando arrivato", botKo: "SwitchBot non raggiungibile", botFail: "Comando non riuscito",
-    btnOn: "PREMI \u00b7 ACCENDI STUFA", btnOff: "PREMI \u00b7 SPEGNI STUFA", retry: "RIPROVA",
+    btnOn: "PREMI · ACCENDI STUFA", btnOff: "PREMI · SPEGNI STUFA", retry: "RIPROVA",
     confirm: "Premo il tasto della stufa?", sure: "Tocca ancora per confermare", out: "Esterno",
     last: "Ultimo comando", lastKo: "Ultimo comando non arrivato", room2: "Interno" },
   en: { off: "OFF", ign: "IGNITION", run: "ON", clean: "CLEANING", unk: "UNAVAILABLE",
@@ -59,7 +59,7 @@ class PelletStoveCard extends HTMLElement {
   }
 
   _n(id) { const s = id && this._h.states[id]; const v = s ? parseFloat(s.state) : NaN; return isNaN(v) ? null : v; }
-  _fmt(v, d = 1) { return v == null ? "\u2014" : v.toLocaleString(this._loc, { minimumFractionDigits: d, maximumFractionDigits: d }); }
+  _fmt(v, d = 1) { return v == null ? "—" : v.toLocaleString(this._loc, { minimumFractionDigits: d, maximumFractionDigits: d }); }
 
   async _fetch() {
     const h = this._h, c = this.c;
@@ -99,12 +99,10 @@ class PelletStoveCard extends HTMLElement {
     // pulizia finale: watt piatti (coclea ferma), senza i picchi ciclici del funzionamento
     const win = (this._buf || []).filter(x => Date.now() - x.t < 70000);
     const span = win.length ? Date.now() - win[0].t : 0;
-    // piatto = tutti i valori degli ultimi ~70 s entro pochi watt tra loro (in funzione la coclea fa picchi di 13-18 W)
     const lastSample = (this._buf || []).filter(x => x.t <= Date.now() - 45000).pop();
     const vals = [...win, ...(lastSample ? [lastSample] : [])].map(x => x.v);
     const flat = vals.length >= 2 && (span > 45000 || lastSample) && Math.max(...vals) - Math.min(...vals) <= c.cleaning_spread
       && vals.every(x => x >= c.cleaning_min && x <= c.cleaning_max);
-    // una volta riconosciuta, la pulizia resta fino a quando la stufa si spegne o riparte con i picchi
     if (this._cleanSince && (w > c.cleaning_max + 4 || w < c.off_below)) this._cleanSince = null;
     if (!this._cleanSince && flat && this._session && Date.now() - this._session > c.ignition_minutes * 60000) this._cleanSince = Date.now();
     if (this._cleanSince && w >= c.cleaning_min && w <= c.cleaning_max + 4) return "clean";
@@ -115,7 +113,7 @@ class PelletStoveCard extends HTMLElement {
   _build() {
     this.shadowRoot.innerHTML = `<style>
 :host{display:block}
-ha-card{border-radius:26px;position:relative;overflow:hidden;padding:4px;background:transparent;border:none;box-shadow:var(--psc-shadow)}
+ha-card{display:block;border-radius:26px;position:relative;overflow:hidden;padding:4px;background:transparent;border:none;box-shadow:var(--psc-shadow)}
 .ring{position:absolute;top:50%;left:50%;width:300%;aspect-ratio:1;transform:translate(-50%,-50%);background:conic-gradient(from 0deg,transparent 0deg,var(--c1) 30deg,#fff 50deg,var(--c1) 70deg,transparent 120deg,transparent 360deg);filter:blur(2px);animation:psc-rot 5s linear infinite}
 @keyframes psc-rot{to{transform:translate(-50%,-50%) rotate(360deg)}}
 .in{position:relative;border-radius:22px;background:radial-gradient(120% 90% at 20% 100%,var(--glow) 0%,transparent 55%),linear-gradient(160deg,#121634,#0a0c1f 70%);padding:16px 18px;color:#fff;font-family:var(--paper-font-body1_-_font-family,system-ui)}
@@ -129,7 +127,24 @@ ha-card{border-radius:26px;position:relative;overflow:hidden;padding:4px;backgro
 .mid{display:grid;grid-template-columns:136px minmax(0,1fr);gap:14px;margin-top:10px;align-items:center}
 .stove{position:relative;width:136px;height:160px}
 .body{position:absolute;inset:0 8px;border-radius:16px 16px 8px 8px;background:linear-gradient(180deg,#2a2f55,#161a36);border:1px solid #3a4080;box-shadow:inset 0 0 18px rgba(0,0,0,.6)}
-.lid{position:absolute;left:20px;right:20px;top:11px;height:7px;border-radius:4px;background:#3a4080}
+.body{transition:border-color .6s,box-shadow .6s}
+.stove.on .body{border:2px solid var(--c1);box-shadow:inset 0 0 18px rgba(0,0,0,.6),inset 0 0 8px var(--glow2),0 0 10px var(--c1),0 0 24px var(--glow2);animation:psc-edge 2.6s ease-in-out infinite alternate}
+@keyframes psc-edge{from{filter:brightness(.85)}to{filter:brightness(1.25)}}
+.lid{position:absolute;left:40px;right:40px;top:11px;height:7px;border-radius:4px;background:#3a4080}
+.stove.on .lid{background:var(--c1);box-shadow:0 0 8px var(--c1);opacity:.8}
+.fan{position:absolute;top:6px;width:18px;height:18px;border-radius:50%;background:#0c0e24;border:1.5px solid #4b52a0}
+.fan.l{left:17px}.fan.r{right:17px}
+.stove.on .fan{border-color:var(--c1);box-shadow:0 0 6px var(--glow2)}
+.fan svg{width:100%;height:100%;display:block;animation:psc-rot2 var(--fs,1s) linear infinite;animation-play-state:paused}
+.stove.on .fan svg{animation-play-state:running}
+@keyframes psc-rot2{to{transform:rotate(360deg)}}
+.air{position:absolute;top:-4px;width:18px;height:14px;pointer-events:none;opacity:0;transition:opacity .6s}
+.air.l{left:17px}.air.r{right:17px}
+.stove.on .air{opacity:1}
+.air i{position:absolute;bottom:0;width:2px;height:11px;border-radius:2px;background:linear-gradient(transparent,var(--c1));opacity:0;animation:psc-air var(--as,1.2s) ease-out infinite}
+.air i:nth-child(1){left:3px}.air i:nth-child(2){left:8px;animation-delay:calc(var(--as,1.2s) * -.33)}.air i:nth-child(3){left:13px;animation-delay:calc(var(--as,1.2s) * -.66)}
+.air.l i{--dx:-6px}.air.r i{--dx:6px}
+@keyframes psc-air{0%{transform:translate(0,6px) scaleY(.5);opacity:0}30%{opacity:.75}100%{transform:translate(var(--dx),-22px) scaleY(1.3);opacity:0}}
 .win{position:absolute;left:25px;right:25px;top:29px;height:84px;border-radius:12px;background:#07081a;border:2px solid #4b52a0;overflow:hidden;box-shadow:inset 0 0 25px var(--glow2)}
 .fl{position:absolute;bottom:-6px;border-radius:50% 50% 45% 45%/60% 60% 40% 40%;filter:blur(1px);transform-origin:50% 100%;animation:psc-fl 1.1s ease-in-out infinite alternate}
 @keyframes psc-fl{0%{transform:scaleY(.85) skewX(-4deg)}100%{transform:scaleY(1.12) skewX(5deg)}}
@@ -154,11 +169,11 @@ button.btn:hover{background:rgba(255,255,255,.07)}
 button.btn:active{transform:scale(.98)}
 button.btn .dot{width:10px;height:10px}
 .foot{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;font-size:11px;color:#8c92c0;margin-top:9px}
-@media (prefers-reduced-motion: reduce){.ring,.fl,.smoke,.blink,.ember{animation:none}}
+@media (prefers-reduced-motion: reduce){.ring,.fl,.smoke,.blink,.ember,.fan svg,.air i,.stove.on .body{animation:none}}
 </style>
 <ha-card><div class="ring"></div><div class="in">
  <div class="top"><div><div class="sub" id="area"></div><div class="title" id="name"></div></div><div class="bt"><span class="dot" id="botdot"></span><span id="bottxt"></span></div></div>
- <div class="mid"><div class="stove" id="stove"><div class="body"></div><div class="lid"></div><div class="win" id="win"><canvas id="fire" style="position:absolute;inset:0;width:100%;height:100%"></canvas></div><div class="led" id="led"></div></div>
+ <div class="mid"><div class="stove" id="stove"><div class="body"></div><div class="air l"><i></i><i></i><i></i></div><div class="air r"><i></i><i></i><i></i></div><div class="fan l" style="color:#8a90c8"><svg viewBox="-10 -10 20 20"><g fill="currentColor"><path d="M0 0C1-4 4-7 6-6 7-4 3-1 0 0Z"/><path d="M0 0C4 1 7 4 6 6 4 7 1 3 0 0Z"/><path d="M0 0C-1 4-4 7-6 6-7 4-3 1 0 0Z"/><path d="M0 0C-4-1-7-4-6-6-4-7-1-3 0 0Z"/></g><circle r="1.6" fill="#0c0e24"/></svg></div><div class="lid"></div><div class="fan r" style="color:#8a90c8"><svg viewBox="-10 -10 20 20"><g fill="currentColor"><path d="M0 0C1-4 4-7 6-6 7-4 3-1 0 0Z"/><path d="M0 0C4 1 7 4 6 6 4 7 1 3 0 0Z"/><path d="M0 0C-1 4-4 7-6 6-7 4-3 1 0 0Z"/><path d="M0 0C-4-1-7-4-6-6-4-7-1-3 0 0Z"/></g><circle r="1.6" fill="#0c0e24"/></svg></div><div class="win" id="win"><canvas id="fire" style="position:absolute;inset:0;width:100%;height:100%"></canvas></div><div class="led" id="led"></div></div>
   <div><div class="state" id="state"></div><div class="phase" id="phase"></div><div class="stats" id="stats"></div></div></div>
  <div class="gauge"><i id="gauge"></i></div>
  <button class="btn" id="btn"><span class="dot" id="btndot"></span><span id="btntxt"></span></button>
@@ -191,7 +206,7 @@ button.btn .dot{width:10px;height:10px}
     const cv = this.$ && this.$("fire"); if (!cv) return;
     const ctx = cv.getContext("2d"), dpr = Math.min(2, window.devicePixelRatio || 1);
     const Wd = 82, Hd = 80; cv.width = Wd * dpr; cv.height = Hd * dpr; ctx.scale(dpr, dpr);
-    const P = []; let last = performance.now();
+    const P = [], PL = []; let last = performance.now();
     const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const tick = now => {
       this._raf = requestAnimationFrame(tick);
@@ -199,13 +214,31 @@ button.btn .dot{width:10px;height:10px}
       const f = this._fire || { ph: "off", level: 0 };
       ctx.globalCompositeOperation = "source-over";
       ctx.clearRect(0, 0, Wd, Hd);
-      // braciere di pellet sul fondo
       if (f.ph !== "off" && f.ph !== "unk") {
         const g = ctx.createRadialGradient(Wd / 2, Hd + 4, 2, Wd / 2, Hd + 4, f.ph === "run" ? 34 : 18);
         g.addColorStop(0, f.ph === "clean" ? "rgba(255,90,20,.35)" : "rgba(255,150,40,.95)"); g.addColorStop(1, "rgba(255,60,0,0)");
         ctx.fillStyle = g; ctx.fillRect(0, 0, Wd, Hd);
       }
-      // nuove particelle
+      // caduta del pellet dalla coclea (in alto a sinistra) nel braciere
+      if (!reduce && (f.ph === "run" || f.ph === "ign")) {
+        const pr = f.ph === "run" ? 2 + f.level * 1.4 : 1.5;
+        if (Math.random() < pr * dt) {
+          const burst = 1 + Math.floor(Math.random() * (f.ph === "run" ? 3 : 2));
+          for (let b = 0; b < burst; b++) PL.push({ x: 15 + Math.random() * 5, y: -4 - b * 5, vx: 9 + Math.random() * 8, vy: 4 + Math.random() * 6, a: Math.random() * 6, va: (Math.random() - .5) * 14 });
+        }
+      }
+      if (f.ph !== "off" && f.ph !== "unk") { ctx.fillStyle = "#1c2048"; ctx.fillRect(8, 0, 18, 4); ctx.fillStyle = "#2c3266"; ctx.fillRect(8, 3, 18, 1.5); }
+      ctx.globalCompositeOperation = "source-over";
+      for (let i = PL.length - 1; i >= 0; i--) {
+        const q = PL[i]; q.vy += 160 * dt; q.x += q.vx * dt; q.y += q.vy * dt; q.a += q.va * dt;
+        if (q.y > Hd - 6) { PL.splice(i, 1); continue; }
+        const heat = Math.max(0, (q.y - Hd * .45) / (Hd * .55));
+        ctx.save(); ctx.translate(q.x, q.y); ctx.rotate(q.a);
+        ctx.fillStyle = `rgb(${Math.round(150 + 105 * heat)},${Math.round(105 + 40 * heat)},${Math.round(55 - 30 * heat)})`;
+        ctx.beginPath(); ctx.roundRect ? ctx.roundRect(-1.7, -3.2, 3.4, 6.4, 1.5) : ctx.rect(-1.7, -3.2, 3.4, 6.4); ctx.fill();
+        ctx.fillStyle = "rgba(255,255,255,.18)"; ctx.fillRect(-1, -2.2, .8, 4.2);
+        ctx.restore();
+      }
       const rate = f.ph === "run" ? 45 + f.level * 22 : f.ph === "ign" ? 14 : f.ph === "clean" ? 10 : 0;
       const n = reduce ? 0 : rate * dt + (Math.random() < (rate * dt) % 1 ? 1 : 0);
       for (let i = 0; i < Math.floor(n); i++) {
@@ -222,14 +255,13 @@ button.btn .dot{width:10px;height:10px}
         if (p.life >= p.max) { P.splice(i, 1); continue; }
         const k = p.life / p.max;
         p.x += (p.vx + Math.sin(now / 160 + p.seed) * 9 * k) * dt; p.y += p.vy * dt;
-        p.vx += (Wd / 2 - p.x) * dt * 1.8; // le fiamme convergono verso l'alto
+        p.vx += (Wd / 2 - p.x) * dt * 1.8;
         const r = p.smoke ? p.r * (1 + k * 1.6) : p.r * (1 - k * .75);
         const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
         if (p.smoke) {
           ctx.globalCompositeOperation = "source-over";
           g.addColorStop(0, `rgba(175,185,215,${.22 * (1 - k)})`); g.addColorStop(1, "rgba(175,185,215,0)");
         } else {
-          // dal bianco-giallo alla base al rosso scuro in cima
           const a = (1 - k) * .55;
           const col = k < .25 ? [255, 245, 200] : k < .5 ? [255, 190, 60] : k < .75 ? [255, 110, 20] : [200, 40, 10];
           g.addColorStop(0, `rgba(${col[0]},${col[1]},${col[2]},${a})`); g.addColorStop(.5, `rgba(${col[0]},${Math.max(0, col[1] - 60)},0,${a * .45})`); g.addColorStop(1, "rgba(120,20,0,0)");
@@ -237,9 +269,8 @@ button.btn .dot{width:10px;height:10px}
         ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill();
         if (p.smoke) ctx.globalCompositeOperation = "lighter";
       }
-      // scintille ogni tanto
       if (f.ph === "run" && !reduce && Math.random() < .04 * f.level) P.push({ x: Wd / 2 + (Math.random() - .5) * 20, y: Hd - 10, vx: (Math.random() - .5) * 30, vy: -60 - Math.random() * 40, life: 0, max: .5, r: 1.6, smoke: false, seed: 0 });
-      if (f.ph === "off" || f.ph === "unk") { if (!P.length) { cancelAnimationFrame(this._raf); this._raf = null; ctx.clearRect(0, 0, Wd, Hd); } }
+      if (f.ph === "off" || f.ph === "unk") { if (!P.length && !PL.length) { cancelAnimationFrame(this._raf); this._raf = null; ctx.clearRect(0, 0, Wd, Hd); } }
     };
     this._raf = requestAnimationFrame(tick);
   }
@@ -292,25 +323,30 @@ button.btn .dot{width:10px;height:10px}
 
     // finestrella: fuoco a particelle su canvas (fiamme, brace, fumo di pulizia o buio)
     $("stove").style.opacity = ph === "off" || ph === "unk" ? ".75" : "1";
+    $("stove").classList.toggle("on", ph !== "off" && ph !== "unk");
     const lastMin = (this._buf || []).filter(x => Date.now() - x.t < 60000);
     const avgW = lastMin.length >= 3 ? lastMin.reduce((a, x) => a + x.v, 0) / lastMin.length : w;
     const level = ph === "run" && w != null ? this._level(avgW) : ph === "ign" ? 2 : 0;
     this._fire = { ph, level };
+    // ventole: più veloci con la potenza; in accensione/pulizia girano piano
+    const fs = ph === "run" ? 1.1 - level * .16 : ph === "clean" ? 0.9 : 1.4;
+    const st = $("stove"); st.style.setProperty("--fs", `${fs.toFixed(2)}s`); st.style.setProperty("--as", `${(fs * 1.6).toFixed(2)}s`);
+    st.querySelectorAll(".fan").forEach(f => { f.style.color = ph === "off" || ph === "unk" ? "#8a90c8" : colors[0]; });
     this._startFire();
     $("led").innerHTML = [1, 2, 3, 4, 5].map(i => `<i class="${i <= level ? "on" : ""}"></i>`).join("");
 
     const room = this._n(c.room_temperature), out = this._n(c.outdoor_temperature);
     const price = this._n(c.price);
-    const euro = kwh => kwh != null && price != null ? ` \u00b7 ${this._fmt(kwh * price, 2)} \u20ac` : "";
+    const euro = kwh => kwh != null && price != null ? ` · ${this._fmt(kwh * price, 2)} €` : "";
     const mins = this._session ? Math.max(0, Math.round((Date.now() - this._session) / 60000)) : null;
-    const dur = mins == null ? "\u2014" : mins >= 60 ? `${Math.floor(mins / 60)} h ${String(mins % 60).padStart(2, "0")}'` : `${mins}'`;
+    const dur = mins == null ? "—" : mins >= 60 ? `${Math.floor(mins / 60)} h ${String(mins % 60).padStart(2, "0")}'` : `${mins}'`;
     const S = (b, s) => `<div class="stat"><b>${b}</b><small>${s}</small></div>`;
-    const W = w == null ? "\u2014" : `${Math.round(w)} W`;
+    const W = w == null ? "—" : `${Math.round(w)} W`;
     let stats;
     if (ph === "run") stats = S(W, t.now) + S(level === 5 ? "Max" : `${level} / 5`, t.power) + S(dur, t.since) + S(`${this._fmt(this._today, 1)} kWh`, t.today + euro(this._today));
-    else if (ph === "ign") stats = S(W, w >= c.ignition_above ? t.glow : t.now) + S(mins == null ? "\u2014" : `${mins}'`, t.of) + S(room == null ? "\u2014" : `${this._fmt(room)}\u00b0`, t.room) + S(`${this._fmt(this._today, 1)} kWh`, t.today + euro(this._today));
-    else if (ph === "clean") stats = S(W, t.cleaning) + S(dur, t.since) + S(room == null ? "\u2014" : `${this._fmt(room)}\u00b0`, t.room) + S(`${this._fmt(this._today, 1)} kWh`, t.today + euro(this._today));
-    else stats = S(W, t.standby) + S(`${this._fmt(this._week, 1)} kWh`, t.week) + S(room == null ? "\u2014" : `${this._fmt(room)}\u00b0`, t.room) + S(price != null && this._week != null ? `${this._fmt(this._week * price, 2)} \u20ac` : "\u2014", t.week);
+    else if (ph === "ign") stats = S(W, w >= c.ignition_above ? t.glow : t.now) + S(mins == null ? "—" : `${mins}'`, t.of) + S(room == null ? "—" : `${this._fmt(room)}°`, t.room) + S(`${this._fmt(this._today, 1)} kWh`, t.today + euro(this._today));
+    else if (ph === "clean") stats = S(W, t.cleaning) + S(dur, t.since) + S(room == null ? "—" : `${this._fmt(room)}°`, t.room) + S(`${this._fmt(this._today, 1)} kWh`, t.today + euro(this._today));
+    else stats = S(W, t.standby) + S(`${this._fmt(this._week, 1)} kWh`, t.week) + S(room == null ? "—" : `${this._fmt(room)}°`, t.room) + S(price != null && this._week != null ? `${this._fmt(this._week * price, 2)} €` : "—", t.week);
     $("stats").innerHTML = stats;
 
     const pct = ph === "run" ? 20 + level * 16 : ph === "ign" ? Math.min(95, ((mins || 0) / c.ignition_minutes) * 100) : ph === "clean" ? 30 : 2;
@@ -319,11 +355,11 @@ button.btn .dot{width:10px;height:10px}
     const off = ph === "off" || ph === "unk";
     $("btn").style.setProperty("--bc", ok ? colors[0] : "#FF2E2E");
     const label = off ? t.btnOn : t.btnOff;
-    if (!this._armed) $("btntxt").textContent = ok ? label : `${t.retry} \u00b7 ${label.split(" \u00b7 ")[1]}`;
+    if (!this._armed) $("btntxt").textContent = ok ? label : `${t.retry} · ${label.split(" · ")[1]}`;
 
     const lastT = bot ? new Date(bot.last_changed) : null;
     const hm = lastT ? lastT.toLocaleTimeString(this._loc, { hour: "2-digit", minute: "2-digit" }) : "";
-    $("foot").innerHTML = [room != null ? `\u{1f321} ${t.room2} ${this._fmt(room)}\u00b0` : "", out != null ? `${t.out} ${this._fmt(out)}\u00b0` : "", ok ? (hm ? `${t.last} ${hm} \u2713` : "") : `${t.lastKo} \u2715`]
+    $("foot").innerHTML = [room != null ? `\u{1f321} ${t.room2} ${this._fmt(room)}°` : "", out != null ? `${t.out} ${this._fmt(out)}°` : "", ok ? (hm ? `${t.last} ${hm} ✓` : "") : `${t.lastKo} ✕`]
       .filter(Boolean).map(x => `<span>${x}</span>`).join("");
   }
 }
