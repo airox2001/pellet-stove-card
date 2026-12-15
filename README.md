@@ -12,6 +12,7 @@ pressing the stove's real button with a **SwitchBot Bot**.
 
 - **Phase** worked out from the watts: Off, Ignition (glow plug), Running, Final cleaning
 - **Animated fire** (particle flames, ember during ignition, smoke during cleaning)
+- **New in 1.1.0:** the two fans on top spin faster as the power goes up, with warm air coming out, pellets fall from the auger into the burn pot, and the stove outline glows while it is on
 - **Power level 1–5**, from the average of the last minute, calibrated with your own readings
 - Watts now, time since ignition, **kWh and cost today / this week**, indoor and outdoor temperature
 - One big button that presses the stove button through the SwitchBot (tap twice to confirm)
@@ -28,7 +29,10 @@ pressing the stove's real button with a **SwitchBot Bot**.
 
 ## Installation
 
-**Marketplace / HACS:** search for *Pellet Stove Card* and install it.
+**Home Assistant Marketplace (2026.11 and newer):** Settings → Marketplace, search for *Pellet Stove Card* and install it.
+If it is not in the catalog yet, use **Add from link** with `https://github.com/airox2001/pellet-stove-card` (type: Dashboard).
+
+**HACS (2026.10 and older):** HACS → ⋮ → Custom repositories → `https://github.com/airox2001/pellet-stove-card`, category **Dashboard**, then install *Pellet Stove Card*.
 
 **Manual:** copy `dist/pellet-stove-card.js` to `/config/www/` and add it as a dashboard resource:
 `/local/pellet-stove-card.js` (type: JavaScript module).
@@ -76,7 +80,7 @@ con uno **SwitchBot Bot**.
 **Serve:** SwitchBot Bot, una presa smart che misura i watt (es. Shelly Plug), il Bluetooth vicino alla stufa
 (adattatore di Home Assistant, proxy Bluetooth ESPHome con un ESP32 oppure SwitchBot Hub).
 
-**Mostra:** fase (spenta, accensione, accesa, pulizia finale), fiamme animate, potenza 1–5 tarata sui tuoi valori,
+**Mostra:** fase (spenta, accensione, accesa, pulizia finale), fiamme animate, ventole che girano più veloci con la potenza e aria calda, pellet che cadono nel braciere, bordo luminoso quando è accesa (novità della 1.1.0), potenza 1–5 tarata sui tuoi valori,
 consumi e costi di oggi e della settimana, temperature, pulsante grande con doppio tocco di conferma
 e pallino verde (comando arrivato) o rosso (riprova).
 
