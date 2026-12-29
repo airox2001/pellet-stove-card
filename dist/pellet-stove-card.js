@@ -2,13 +2,15 @@
  * Reads the stove power from a smart plug and presses the stove's own button
  * through a SwitchBot Bot (press mode), with a green/red dot that confirms the command.
  */
-const PSC_VERSION = "1.1.0";
+const PSC_VERSION = "1.1.1";
+// Escape for any text that goes into innerHTML (defence in depth: name/area use textContent)
+const PSC_ESC = v => String(v ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
 
 const PSC_T = {
   it: { off: "SPENTA", ign: "ACCENSIONE", run: "ACCESA", clean: "PULIZIA", unk: "NON DISPONIBILE",
     pIgn: "Accens.", pRun: "A regime", pClean: "Pulizia", now: "adesso", power: "potenza stimata",
     since: "accesa da", today: "oggi", week: "settimana", room: "interno", glow: "candeletta",
-    of: "di ~14 min", standby: "standby", cleaning: "fine pulizia", botOk: "SwitchBot ok",
+    of: "di ~{m} min", standby: "standby", cleaning: "fine pulizia", botOk: "SwitchBot ok",
     botSent: "Comando arrivato", botKo: "SwitchBot non raggiungibile", botFail: "Comando non riuscito",
     btnOn: "PREMI · ACCENDI STUFA", btnOff: "PREMI · SPEGNI STUFA", retry: "RIPROVA",
     confirm: "Premo il tasto della stufa?", sure: "Tocca ancora per confermare", out: "Esterno",
@@ -16,7 +18,7 @@ const PSC_T = {
   en: { off: "OFF", ign: "IGNITION", run: "ON", clean: "CLEANING", unk: "UNAVAILABLE",
     pIgn: "Ignition", pRun: "Running", pClean: "Cleaning", now: "now", power: "estimated power",
     since: "on for", today: "today", week: "this week", room: "indoor", glow: "glow plug",
-    of: "of ~14 min", standby: "standby", cleaning: "final cleaning", botOk: "SwitchBot ok",
+    of: "of ~{m} min", standby: "standby", cleaning: "final cleaning", botOk: "SwitchBot ok",
     botSent: "Command received", botKo: "SwitchBot unreachable", botFail: "Command failed",
     btnOn: "PRESS · TURN ON", btnOff: "PRESS · TURN OFF", retry: "RETRY",
     confirm: "Press the stove button?", sure: "Tap again to confirm", out: "Outdoor",
@@ -32,7 +34,10 @@ class PelletStoveCard extends HTMLElement {
     if (!c.switchbot) throw new Error("switchbot (switch del SwitchBot) mancante");
     this.c = Object.assign({ name: "Stufa a pellet", area: "", off_below: 10, ignition_above: 200,
       cleaning_min: 35, cleaning_max: 54, cleaning_spread: 4, ignition_minutes: 14, levels: [55, 64, 73, 85, 99] }, c);
-    this.t = PSC_T[this.c.language] || PSC_T.en;
+    // ignition_minutes: number of minutes (1-120), default 14; used for the phase logic and the label
+    const im = typeof c.ignition_minutes === "string" && c.ignition_minutes.trim() !== "" ? Number(c.ignition_minutes) : c.ignition_minutes;
+    this.c.ignition_minutes = typeof im === "number" && Number.isFinite(im) && im >= 1 && im <= 120 ? im : 14;
+    this.t = Object.prototype.hasOwnProperty.call(PSC_T, this.c.language) ? PSC_T[this.c.language] : PSC_T.en;
     if (!this.shadowRoot) this.attachShadow({ mode: "open" });
     this._built = false;
   }
@@ -43,7 +48,7 @@ class PelletStoveCard extends HTMLElement {
     this._h = h;
     if (!this.c.language) {
       const l = ((h.locale && h.locale.language) || h.language || "en").slice(0, 2);
-      this.t = PSC_T[l] || PSC_T.en; this._loc = l === "it" ? "it-IT" : undefined;
+      this.t = Object.prototype.hasOwnProperty.call(PSC_T, l) ? PSC_T[l] : PSC_T.en; this._loc = l === "it" ? "it-IT" : undefined;
     } else this._loc = this.c.language === "it" ? "it-IT" : undefined;
     // memoria degli ultimi 3 minuti di watt, per media e riconoscimento della pulizia
     const s = h.states[this.c.entity], v = s ? parseFloat(s.state) : NaN;
@@ -319,7 +324,7 @@ button.btn .dot{width:10px;height:10px}
     $("area").textContent = c.area || "";
     $("name").textContent = c.name;
     $("state").textContent = t[ph];
-    $("phase").innerHTML = [["ign", t.pIgn], ["run", t.pRun], ["clean", t.pClean]].map(([k, l]) => `<span class="${ph === k ? "on" : ""}">${l}</span>`).join("");
+    $("phase").innerHTML = [["ign", t.pIgn], ["run", t.pRun], ["clean", t.pClean]].map(([k, l]) => `<span class="${ph === k ? "on" : ""}">${PSC_ESC(l)}</span>`).join("");
 
     // finestrella: fuoco a particelle su canvas (fiamme, brace, fumo di pulizia o buio)
     $("stove").style.opacity = ph === "off" || ph === "unk" ? ".75" : "1";
@@ -340,11 +345,11 @@ button.btn .dot{width:10px;height:10px}
     const euro = kwh => kwh != null && price != null ? ` · ${this._fmt(kwh * price, 2)} €` : "";
     const mins = this._session ? Math.max(0, Math.round((Date.now() - this._session) / 60000)) : null;
     const dur = mins == null ? "—" : mins >= 60 ? `${Math.floor(mins / 60)} h ${String(mins % 60).padStart(2, "0")}'` : `${mins}'`;
-    const S = (b, s) => `<div class="stat"><b>${b}</b><small>${s}</small></div>`;
+    const S = (b, s) => `<div class="stat"><b>${PSC_ESC(b)}</b><small>${PSC_ESC(s)}</small></div>`;
     const W = w == null ? "—" : `${Math.round(w)} W`;
     let stats;
     if (ph === "run") stats = S(W, t.now) + S(level === 5 ? "Max" : `${level} / 5`, t.power) + S(dur, t.since) + S(`${this._fmt(this._today, 1)} kWh`, t.today + euro(this._today));
-    else if (ph === "ign") stats = S(W, w >= c.ignition_above ? t.glow : t.now) + S(mins == null ? "—" : `${mins}'`, t.of) + S(room == null ? "—" : `${this._fmt(room)}°`, t.room) + S(`${this._fmt(this._today, 1)} kWh`, t.today + euro(this._today));
+    else if (ph === "ign") stats = S(W, w >= c.ignition_above ? t.glow : t.now) + S(mins == null ? "—" : `${mins}'`, t.of.replace("{m}", this._fmt(c.ignition_minutes, c.ignition_minutes % 1 ? 1 : 0))) + S(room == null ? "—" : `${this._fmt(room)}°`, t.room) + S(`${this._fmt(this._today, 1)} kWh`, t.today + euro(this._today));
     else if (ph === "clean") stats = S(W, t.cleaning) + S(dur, t.since) + S(room == null ? "—" : `${this._fmt(room)}°`, t.room) + S(`${this._fmt(this._today, 1)} kWh`, t.today + euro(this._today));
     else stats = S(W, t.standby) + S(`${this._fmt(this._week, 1)} kWh`, t.week) + S(room == null ? "—" : `${this._fmt(room)}°`, t.room) + S(price != null && this._week != null ? `${this._fmt(this._week * price, 2)} €` : "—", t.week);
     $("stats").innerHTML = stats;
@@ -360,7 +365,7 @@ button.btn .dot{width:10px;height:10px}
     const lastT = bot ? new Date(bot.last_changed) : null;
     const hm = lastT ? lastT.toLocaleTimeString(this._loc, { hour: "2-digit", minute: "2-digit" }) : "";
     $("foot").innerHTML = [room != null ? `\u{1f321} ${t.room2} ${this._fmt(room)}°` : "", out != null ? `${t.out} ${this._fmt(out)}°` : "", ok ? (hm ? `${t.last} ${hm} ✓` : "") : `${t.lastKo} ✕`]
-      .filter(Boolean).map(x => `<span>${x}</span>`).join("");
+      .filter(Boolean).map(x => `<span>${PSC_ESC(x)}</span>`).join("");
   }
 }
 
