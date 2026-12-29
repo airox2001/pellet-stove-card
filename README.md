@@ -56,7 +56,7 @@ levels: [55, 64, 73, 85, 99]             # optional: average watts at power 1..5
 |---|---|---|
 | `off_below` | `10` | Below this many watts the stove is off |
 | `ignition_above` | `200` | Above this many watts the glow plug is on |
-| `ignition_minutes` | `14` | How long ignition usually lasts |
+| `ignition_minutes` | `14` | How long ignition usually lasts, in minutes (1–120); also shown in the ignition label |
 | `cleaning_min` / `cleaning_max` | `35` / `54` | Watt range of the final cleaning |
 | `cleaning_spread` | `4` | Cleaning = watts flat within this range for 45 s (no auger peaks) |
 | `levels` | `[55, 64, 73, 85, 99]` | Average watts at power 1–5 |
