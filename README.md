@@ -29,10 +29,9 @@ pressing the stove's real button with a **SwitchBot Bot**.
 
 ## Installation
 
-**Home Assistant Marketplace (2026.11 and newer):** Settings → Marketplace, search for *Pellet Stove Card* and install it.
-If it is not in the catalog yet, use **Add from link** with `https://github.com/airox2001/pellet-stove-card` (type: Dashboard).
-
-**HACS (2026.10 and older):** HACS → ⋮ → Custom repositories → `https://github.com/airox2001/pellet-stove-card`, category **Dashboard**, then install *Pellet Stove Card*.
+**HACS (recommended):** Pellet Stove Card is in the default HACS catalog.
+Open HACS → search for **Pellet Stove Card** → **Download** → refresh the browser.
+On Home Assistant 2026.11 and newer HACS is built in: you find it under **Settings → Marketplace**.
 
 **Manual:** copy `dist/pellet-stove-card.js` to `/config/www/` and add it as a dashboard resource:
 `/local/pellet-stove-card.js` (type: JavaScript module).
