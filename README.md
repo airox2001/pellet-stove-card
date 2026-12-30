@@ -16,6 +16,8 @@ pressing the stove's real button with a **SwitchBot Bot**.
 - **Power level 1–5**, from the average of the last minute, calibrated with your own readings
 - Watts now, time since ignition, **kWh and cost today / this week**, indoor and outdoor temperature
 - One big button that presses the stove button through the SwitchBot (tap twice to confirm)
+- **Safe double tap (1.1.3):** the first tap arms the press for 3 seconds; if the stove changes phase or the SwitchBot changes state in the meantime, the confirmation is cancelled and nothing is sent
+- If the power sensor in `entity` does not exist (typo, renamed entity) the card says **Entity not found: `<id>`** and recovers by itself when it appears
 - A **green / red dot**: green blinking = command received, red = SwitchBot unreachable or the press failed, so retry
 
 ## What you need
@@ -80,8 +82,10 @@ con uno **SwitchBot Bot**.
 (adattatore di Home Assistant, proxy Bluetooth ESPHome con un ESP32 oppure SwitchBot Hub).
 
 **Mostra:** fase (spenta, accensione, accesa, pulizia finale), fiamme animate, ventole che girano più veloci con la potenza e aria calda, pellet che cadono nel braciere, bordo luminoso quando è accesa (novità della 1.1.0), potenza 1–5 tarata sui tuoi valori,
-consumi e costi di oggi e della settimana, temperature, pulsante grande con doppio tocco di conferma
+consumi e costi di oggi e della settimana, temperature, pulsante grande con doppio tocco di conferma (3 secondi; annullato se la stufa cambia fase o lo SwitchBot cambia stato)
 e pallino verde (comando arrivato) o rosso (riprova).
+
+Se il sensore `entity` non esiste la scheda scrive «Entità non trovata: `<id>`».
 
 La scheda non spegne mai la presa: togliere corrente alla stufa accesa salta la pulizia finale.
 
