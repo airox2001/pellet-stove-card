@@ -2,7 +2,7 @@
  * Reads the stove power from a smart plug and presses the stove's own button
  * through a SwitchBot Bot (press mode), with a green/red dot that confirms the command.
  */
-const PSC_VERSION = "1.1.1";
+const PSC_VERSION = "1.1.3";
 // Escape for any text that goes into innerHTML (defence in depth: name/area use textContent)
 const PSC_ESC = v => String(v ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
 
@@ -14,7 +14,7 @@ const PSC_T = {
     botSent: "Comando arrivato", botKo: "SwitchBot non raggiungibile", botFail: "Comando non riuscito",
     btnOn: "PREMI · ACCENDI STUFA", btnOff: "PREMI · SPEGNI STUFA", retry: "RIPROVA",
     confirm: "Premo il tasto della stufa?", sure: "Tocca ancora per confermare", out: "Esterno",
-    last: "Ultimo comando", lastKo: "Ultimo comando non arrivato", room2: "Interno" },
+    last: "Ultimo comando", lastKo: "Ultimo comando non arrivato", room2: "Interno", nf: "Entità non trovata" },
   en: { off: "OFF", ign: "IGNITION", run: "ON", clean: "CLEANING", unk: "UNAVAILABLE",
     pIgn: "Ignition", pRun: "Running", pClean: "Cleaning", now: "now", power: "estimated power",
     since: "on for", today: "today", week: "this week", room: "indoor", glow: "glow plug",
@@ -22,7 +22,7 @@ const PSC_T = {
     botSent: "Command received", botKo: "SwitchBot unreachable", botFail: "Command failed",
     btnOn: "PRESS · TURN ON", btnOff: "PRESS · TURN OFF", retry: "RETRY",
     confirm: "Press the stove button?", sure: "Tap again to confirm", out: "Outdoor",
-    last: "Last command", lastKo: "Last command not received", room2: "Indoor" },
+    last: "Last command", lastKo: "Last command not received", room2: "Indoor", nf: "Entity not found" },
 };
 
 class PelletStoveCard extends HTMLElement {
@@ -38,7 +38,12 @@ class PelletStoveCard extends HTMLElement {
     const im = typeof c.ignition_minutes === "string" && c.ignition_minutes.trim() !== "" ? Number(c.ignition_minutes) : c.ignition_minutes;
     this.c.ignition_minutes = typeof im === "number" && Number.isFinite(im) && im >= 1 && im <= 120 ? im : 14;
     this.t = Object.prototype.hasOwnProperty.call(PSC_T, this.c.language) ? PSC_T[this.c.language] : PSC_T.en;
-    if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+    if (!this.shadowRoot) {
+      this.attachShadow({ mode: "open" });
+      // Enter/Space held down: ignore auto-repeat so one long press never confirms the double tap
+      this.shadowRoot.addEventListener("keydown", e => { if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault(); });
+    }
+    clearTimeout(this._armT); this._armT = null; this._armed = null;
     this._built = false;
   }
   getCardSize() { return 5; }
@@ -58,6 +63,8 @@ class PelletStoveCard extends HTMLElement {
       if (!this._buf.length || this._buf[this._buf.length - 1].t !== t) this._buf.push({ t, v });
     }
     if (!this._built) this._build();
+    // a pending confirmation dies as soon as the stove phase or the SwitchBot state changes
+    if (this._armed && this._armSnap() !== this._armed.snap) this._disarm();
     this._render();
     const now = Date.now();
     if (!this._lastFetch || now - this._lastFetch > 60000) { this._lastFetch = now; this._fetch(); }
@@ -125,6 +132,8 @@ ha-card{display:block;border-radius:26px;position:relative;overflow:hidden;paddi
 .top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
 .sub{font-size:11px;color:#9aa0c8;letter-spacing:.14em;text-transform:uppercase;min-height:13px}
 .title{font-size:19px;font-weight:700}
+.nf{display:none;padding:18px 4px;font-size:14px;color:#ffb3b3;word-break:break-all}
+.in.nfon>:not(.nf){display:none}.in.nfon>.nf{display:block}
 .bt{display:flex;align-items:center;gap:7px;font-size:12px;color:#b9bde0;text-align:right}
 .dot{flex:none;width:12px;height:12px;border-radius:50%;background:var(--dot);box-shadow:0 0 10px var(--dot)}
 .blink{animation:psc-blink .8s ease-in-out infinite}
@@ -176,7 +185,7 @@ button.btn .dot{width:10px;height:10px}
 .foot{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;font-size:11px;color:#8c92c0;margin-top:9px}
 @media (prefers-reduced-motion: reduce){.ring,.fl,.smoke,.blink,.ember,.fan svg,.air i,.stove.on .body{animation:none}}
 </style>
-<ha-card><div class="ring"></div><div class="in">
+<ha-card><div class="ring"></div><div class="in" id="in"><div class="nf" id="nf"></div>
  <div class="top"><div><div class="sub" id="area"></div><div class="title" id="name"></div></div><div class="bt"><span class="dot" id="botdot"></span><span id="bottxt"></span></div></div>
  <div class="mid"><div class="stove" id="stove"><div class="body"></div><div class="air l"><i></i><i></i><i></i></div><div class="air r"><i></i><i></i><i></i></div><div class="fan l" style="color:#8a90c8"><svg viewBox="-10 -10 20 20"><g fill="currentColor"><path d="M0 0C1-4 4-7 6-6 7-4 3-1 0 0Z"/><path d="M0 0C4 1 7 4 6 6 4 7 1 3 0 0Z"/><path d="M0 0C-1 4-4 7-6 6-7 4-3 1 0 0Z"/><path d="M0 0C-4-1-7-4-6-6-4-7-1-3 0 0Z"/></g><circle r="1.6" fill="#0c0e24"/></svg></div><div class="lid"></div><div class="fan r" style="color:#8a90c8"><svg viewBox="-10 -10 20 20"><g fill="currentColor"><path d="M0 0C1-4 4-7 6-6 7-4 3-1 0 0Z"/><path d="M0 0C4 1 7 4 6 6 4 7 1 3 0 0Z"/><path d="M0 0C-1 4-4 7-6 6-7 4-3 1 0 0Z"/><path d="M0 0C-4-1-7-4-6-6-4-7-1-3 0 0Z"/></g><circle r="1.6" fill="#0c0e24"/></svg></div><div class="win" id="win"><canvas id="fire" style="position:absolute;inset:0;width:100%;height:100%"></canvas></div><div class="led" id="led"></div></div>
   <div><div class="state" id="state"></div><div class="phase" id="phase"></div><div class="stats" id="stats"></div></div></div>
@@ -204,7 +213,10 @@ button.btn .dot{width:10px;height:10px}
   }
 
   connectedCallback() { if (this._built) this._startFire(); }
-  disconnectedCallback() { cancelAnimationFrame(this._raf); this._raf = null; }
+  disconnectedCallback() {
+    cancelAnimationFrame(this._raf); this._raf = null;
+    this._disarm(); clearTimeout(this._blinkT); clearTimeout(this._fetchT);
+  }
 
   _startFire() {
     if (this._raf || !this.isConnected) return;
@@ -284,25 +296,43 @@ button.btn .dot{width:10px;height:10px}
     this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId }, bubbles: true, composed: true }));
   }
 
+  // What the confirmation depends on: stove phase + SwitchBot state@last_changed
+  _armSnap() {
+    const h = this._h, c = this.c; if (!h || !c) return "";
+    const s = h.states[c.entity], bot = h.states[c.switchbot];
+    return [s ? this._phase(this._n(c.entity)) : "-", bot ? `${bot.state}@${bot.last_changed}` : "-"].join("|");
+  }
+  _disarm() {
+    clearTimeout(this._armT); this._armT = null;
+    if (this._armed) { this._armed = null; this._render(); }
+  }
   async _press() {
-    const b = this.$("btn");
+    const h = this._h, c = this.c, bot = h && h.states[c.switchbot];
     if (!this._armed) {
-      this._armed = true; this.$("btntxt").textContent = this.t.sure;
-      clearTimeout(this._armT); this._armT = setTimeout(() => { this._armed = false; this._render(); }, 4000);
+      if (!h || !h.states[c.entity] || !bot || bot.state === "unavailable") return;
+      // first tap: store the exact command, its entity and what it depends on
+      this._armed = { domain: "switch", service: "turn_on", entity: c.switchbot, snap: this._armSnap() };
+      this.$("btntxt").textContent = this.t.sure;
+      clearTimeout(this._armT); this._armT = setTimeout(() => this._disarm(), 3000);
       return;
     }
-    this._armed = false; clearTimeout(this._armT);
+    const a = this._armed; this._armed = null; clearTimeout(this._armT); this._armT = null;
+    if (a.entity !== c.switchbot || a.snap !== this._armSnap()) { this._render(); return; }
     this._sentAt = Date.now(); this._sendErr = false;
-    try { await this._h.callService("switch", "turn_on", { entity_id: this.c.switchbot }); }
+    try { await h.callService(a.domain, a.service, { entity_id: a.entity }); }
     catch (e) { this._sendErr = true; }
     this._render();
     clearTimeout(this._blinkT); this._blinkT = setTimeout(() => this._render(), 31000);
-    setTimeout(() => this._fetch(), 20000);
+    clearTimeout(this._fetchT); this._fetchT = setTimeout(() => this._fetch(), 20000);
   }
 
   _render() {
     if (!this._h || !this._built) return;
     const c = this.c, t = this.t, $ = this.$;
+    // main entity missing (typo, renamed): say so inside the card, recover when it appears
+    const miss = !this._h.states[c.entity];
+    $("in").classList.toggle("nfon", miss);
+    $("nf").textContent = miss ? `${t.nf}: ${c.entity}` : "";
     const w = this._n(c.entity);
     const ph = this._phase(w);
     const colors = { run: ["#FFD700", "#ff7a1855", "#ff7a1888"], ign: ["#FF8A1E", "#ff3b0033", "#ff6a0066"], clean: ["#7FD4FF", "#4aa8ff22", "#4aa8ff55"], off: ["#FF3B3B", "#ff3b3b22", "#ff3b3b44"], unk: ["#8c92c0", "#ffffff11", "#ffffff22"] }[ph];
